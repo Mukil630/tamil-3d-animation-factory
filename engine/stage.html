@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Tamil Real 3D Animation Stage (1080x1920)</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body {
+      width: 1080px;
+      height: 1920px;
+      overflow: hidden;
+      background: #0b1220;
+    }
+    #stage-wrap {
+      position: relative;
+      width: 1080px;
+      height: 1920px;
+    }
+    #webgl-canvas, #hud-canvas {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 1080px;
+      height: 1920px;
+      display: block;
+    }
+  </style>
+</head>
+<body>
+  <div id="stage-wrap">
+    <canvas id="webgl-canvas" width="1080" height="1920"></canvas>
+    <canvas id="hud-canvas" width="1080" height="1920"></canvas>
+  </div>
+
+  <script type="module">
+    import * as Toolkit from './three_3d_toolkit.js';
+    const { THREE, StudioHUD } = Toolkit;
+
+    const params = new URLSearchParams(window.location.search);
+    const sceneModuleUrl = params.get('scene');
+
+    const canvas = document.getElementById('webgl-canvas');
+    const renderer = new THREE.WebGLRenderer({
+      canvas,
+      antialias: true,
+      alpha: false,
+      preserveDrawingBuffer: true,
+      powerPreference: 'high-performance',
+    });
+    renderer.setSize(1080, 1920, false);
+    renderer.setPixelRatio(1);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.08;
+
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(42, 1080 / 1920, 0.1, 200);
+    const hud = new StudioHUD(1080, 1920);
+
+    let sceneController = null;
+    let timelineData = null;
+
+    window.__STAGE_READY__ = false;
+    window.__STAGE_ERROR__ = null;
+
+    window.initStage = async (timelineJson) => {
+      try {
+        timelineData = timelineJson;
+        const mod = await import(sceneModuleUrl);
+        sceneController = mod.createScene({ THREE, Toolkit, scene, camera, renderer, hud, timeline: timelineData });
+        window.__STAGE_READY__ = true;
+        return { ok: true };
+      } catch (err) {
+        window.__STAGE_ERROR__ = String(err && err.stack ? err.stack : err);
+        throw err;
+      }
+    };
+
+    window.renderFrame = (t, audioAmp) => {
+      if (!sceneController) throw new Error('Scene not initialized');
+      const beats = (timelineData && timelineData.beats) || [];
+      let beatIdx = 0;
+      let beatProgress = 0;
+      let activeBeat = beats[0] || {};
+      for (let i = 0; i < beats.length; i++) {
+        const b = beats[i];
+        const nextStart = (i + 1 < beats.length) ? beats[i + 1].start : (timelineData.total_duration || 50);
+        if (t >= b.start && t <= nextStart + 0.05) {
+          beatIdx = i;
+          activeBeat = b;
+          beatProgress = (t - b.start) / Math.max(0.1, b.duration || (nextStart - b.start));
+          break;
+        }
+      }
+      hud.clear();
+      sceneController.update({
+        t,
+        duration: (timelineData && timelineData.total_duration) || 50,
+        amp: audioAmp || 0,
+        beatIdx,
+        beatProgress,
+        beat: activeBeat,
+        beats,
+        camera,
+        hud,
+      });
+      renderer.render(scene, camera);
+      // Draw HUD on top AFTER camera updates so 3D->2D callout projection uses exact camera matrix!
+      if (sceneController.drawHud) {
+        sceneController.drawHud({
+          t,
+          duration: (timelineData && timelineData.total_duration) || 50,
+          amp: audioAmp || 0,
+          beatIdx,
+          beatProgress,
+          beat: activeBeat,
+          beats,
+          camera,
+          hud,
+        });
+      }
+      hud.drawTopBadge(timelineData && timelineData.top_badge);
+      hud.drawKineticCaption(activeBeat.caption || '', beatProgress);
+    };
+  </script>
+</body>
+</html>
